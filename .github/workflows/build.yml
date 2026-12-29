@@ -100,10 +100,39 @@ jobs:
           name: DashGPS-macos
           path: DashGPS-macos.dmg
 
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Release key
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+        if: env.SIGNING_KEYSTORE != ''
+        run: |
+          echo "$SIGNING_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "SIGNING_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Build
+        run: ./gradlew assembleRelease
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      - run: mkdir -p dist && cp app/build/outputs/apk/release/app-release.apk dist/DashGPS-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DashGPS-android
+          path: android/dist/DashGPS-android.apk
+
   release:
     # main -> rolling "nightly" pre-release; tag v* -> proper release
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,9 +150,9 @@ jobs:
           gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" \
             --title "Nightly build ($(date -u +%Y-%m-%d), ${GITHUB_SHA::7})" \
             --notes "Automatic build of the latest code on main. May be unstable; for the stable version use the newest normal release." \
-            DashGPS-linux-x86_64.AppImage DashGPS-windows-x64.zip DashGPS-macos.dmg
+            DashGPS-linux-x86_64.AppImage DashGPS-windows-x64.zip DashGPS-macos.dmg DashGPS-android.apk
       - name: Tagged release
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           gh release create "$GITHUB_REF_NAME" --title "DashGPS ${GITHUB_REF_NAME#v}" --generate-notes \
-            DashGPS-linux-x86_64.AppImage DashGPS-windows-x64.zip DashGPS-macos.dmg
+            DashGPS-linux-x86_64.AppImage DashGPS-windows-x64.zip DashGPS-macos.dmg DashGPS-android.apk

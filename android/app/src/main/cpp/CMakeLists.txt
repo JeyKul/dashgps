@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(dashgps_jni CXX)
+set(CMAKE_CXX_STANDARD 17)
+# The same parser as the desktop app (repo root src/)
+set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../src)
+add_library(dashgps_jni SHARED dashgps_jni.cpp ${CORE}/gpsparser.cpp)
+target_include_directories(dashgps_jni PRIVATE ${CORE})
+target_link_libraries(dashgps_jni log)

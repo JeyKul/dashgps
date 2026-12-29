@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- route line and pin -->
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M30,74 C40,60 50,72 58,58 S70,44 78,40" />
+    <path android:fillColor="#FF5252" android:pathData="M78,26 a10,10 0 0,1 10,10 c0,8 -10,18 -10,18 s-10,-10 -10,-18 a10,10 0 0,1 10,-10z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M78,32 a4,4 0 1,1 0,8 a4,4 0 1,1 0,-8z" />
+</vector>
