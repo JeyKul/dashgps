@@ -15,16 +15,17 @@
 namespace dashgps {
 namespace {
 
-struct File {
+struct FileReader : Reader {
     FILE *f = nullptr;
-    uint64_t size = 0;
-    explicit File(const std::string &path) {
+    uint64_t len = 0;
+    explicit FileReader(const std::string &path) {
         f = std::fopen(path.c_str(), "rb");
         if (!f) return;
-        if (fseeko(f, 0, SEEK_END) == 0) size = (uint64_t)ftello(f);
+        if (fseeko(f, 0, SEEK_END) == 0) len = (uint64_t)ftello(f);
     }
-    ~File() { if (f) std::fclose(f); }
-    bool read(uint64_t off, void *buf, size_t n) {
+    ~FileReader() override { if (f) std::fclose(f); }
+    uint64_t size() const override { return len; }
+    bool read(uint64_t off, void *buf, size_t n) override {
         if (fseeko(f, (int64_t)off, SEEK_SET) != 0) return false;
         return std::fread(buf, 1, n, f) == n;
     }
@@ -145,15 +146,15 @@ bool Track::at(double t, GpsPoint &out) const {
 namespace {
 
 // Locate moov/"gps " atom. Returns list of (offset,size) chunk pointers.
-bool findGpsIndex(File &f, std::vector<std::pair<uint64_t, uint32_t>> &idx) {
+bool findGpsIndex(Reader &f, std::vector<std::pair<uint64_t, uint32_t>> &idx) {
     uint64_t off = 0;
     uint8_t h[16];
-    while (off + 8 <= f.size) {
+    while (off + 8 <= f.size()) {
         if (!f.read(off, h, 8)) return false;
         uint64_t sz = be32(h);
         uint32_t hl = 8;
         if (sz == 1) { if (!f.read(off + 8, h + 8, 8)) return false; sz = be64(h + 8); hl = 16; }
-        if (sz == 0) sz = f.size - off;
+        if (sz == 0) sz = f.size() - off;
         if (sz < hl) return false;
         if (std::memcmp(h + 4, "moov", 4) == 0) {
             uint64_t p = off + hl, end = off + sz;
@@ -180,11 +181,11 @@ bool findGpsIndex(File &f, std::vector<std::pair<uint64_t, uint32_t>> &idx) {
 }
 
 // Fallback: scan the whole file for "freeGPS " markers.
-void scanForChunks(File &f, std::vector<std::pair<uint64_t, uint32_t>> &idx) {
+void scanForChunks(Reader &f, std::vector<std::pair<uint64_t, uint32_t>> &idx) {
     const size_t BUF = 1 << 20;
     std::unique_ptr<uint8_t[]> buf(new uint8_t[BUF + 16]);
-    for (uint64_t off = 0; off < f.size; off += BUF) {
-        size_t n = (size_t)std::min<uint64_t>(BUF + 16, f.size - off);
+    for (uint64_t off = 0; off < f.size(); off += BUF) {
+        size_t n = (size_t)std::min<uint64_t>(BUF + 16, f.size() - off);
         if (!f.read(off, buf.get(), n)) break;
         for (size_t i = 0; i + 8 <= n && i < BUF; ++i) {
             if (buf[i] == 'f' && std::memcmp(buf.get() + i, "freeGPS ", 8) == 0 && i + off >= 4)
@@ -196,12 +197,15 @@ void scanForChunks(File &f, std::vector<std::pair<uint64_t, uint32_t>> &idx) {
 } // namespace
 
 Track parseFile(const std::string &path, std::string *error) {
-    Track tr;
-    File f(path);
-    if (!f.f) { if (error) *error = "cannot open file"; return tr; }
+    FileReader f(path);
+    if (!f.f) { if (error) *error = "cannot open file"; return Track(); }
+    return parseReader(f, true, error);
+}
 
+Track parseReader(Reader &f, bool allowScan, std::string *error) {
+    Track tr;
     std::vector<std::pair<uint64_t, uint32_t>> idx;
-    if (!findGpsIndex(f, idx) || idx.empty()) scanForChunks(f, idx);
+    if ((!findGpsIndex(f, idx) || idx.empty()) && allowScan) scanForChunks(f, idx);
     if (idx.empty()) { if (error) *error = "no GPS data found"; return tr; }
 
     std::vector<uint8_t> c(0x400);
@@ -210,7 +214,7 @@ Track parseFile(const std::string &path, std::string *error) {
         p.t = (double)i;  // Novatek writes one chunk per second of video
         auto [o, s] = idx[i];
         size_t n = std::min<size_t>(c.size(), s ? s : c.size());
-        if (o != 0 && o + n <= f.size && f.read(o, c.data(), n)) {
+        if (o != 0 && o + n <= f.size() && f.read(o, c.data(), n)) {
             std::string fmt;
             if (parseFreeGpsChunk(c.data(), n, p, fmt) && tr.format.empty()) tr.format = fmt;
         }

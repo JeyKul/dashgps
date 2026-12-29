@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(dashgps VERSION 0.1.0 LANGUAGES CXX)
+project(dashgps VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,7 +17,8 @@ if(DASHGPS_GUI)
     qt_standard_project_setup()
     qt_add_executable(dashgps WIN32 MACOSX_BUNDLE
         src/main.cpp src/mainwindow.cpp src/mainwindow.h src/mapwidget.cpp src/mapwidget.h src/icons.cpp src/icons.h
-        src/stereoaudio.cpp src/stereoaudio.h src/videoarea.cpp src/videoarea.h)
+        src/stereoaudio.cpp src/stereoaudio.h src/videoarea.cpp src/videoarea.h
+        src/camclient.cpp src/camclient.h src/camerawindow.cpp src/camerawindow.h src/mjpegview.cpp src/mjpegview.h)
     qt_add_resources(dashgps "res" PREFIX "/" BASE res FILES res/icon.svg)
     target_compile_definitions(dashgps PRIVATE DASHGPS_VERSION="${PROJECT_VERSION}")
     target_link_libraries(dashgps PRIVATE dashgps_core

@@ -29,8 +29,20 @@ struct Track {
     bool at(double t, GpsPoint &out) const;
 };
 
+// Random access to a clip, so the parser can also read over the network.
+class Reader {
+public:
+    virtual ~Reader() = default;
+    virtual uint64_t size() const = 0;
+    virtual bool read(uint64_t off, void *buf, size_t n) = 0;
+};
+
 // Parse a dashcam file. Returns an empty track (format "") if no GPS was found.
 Track parseFile(const std::string &path, std::string *error = nullptr);
+
+// Same, from any reader. allowScan: if the clip has no GPS index, scan the
+// whole file for chunks (slow; leave off for network readers).
+Track parseReader(Reader &r, bool allowScan, std::string *error = nullptr);
 
 // Parse a single freeGPS chunk (exposed for tests / tooling).
 bool parseFreeGpsChunk(const uint8_t *c, size_t n, GpsPoint &p, std::string &format);

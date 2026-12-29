@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "camerawindow.h"
 #include "exporters.h"
 #include "icons.h"
 #include "mapwidget.h"
@@ -9,6 +10,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDirIterator>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -309,6 +311,27 @@ void MainWindow::buildUi() {
         isFullScreen() ? showNormal() : showFullScreen();
     });
 
+    // Everything the camera can do over Wi-Fi (see docs/WIFI.md)
+    auto *mFeat = menuBar()->addMenu(tr("F&eatures"));
+    mFeat->addAction(tr("&Connect to dashcam over Wi-Fi…"), QKeySequence(Qt::CTRL | Qt::Key_K), this,
+                     [this] { camera()->showPage(CameraWindow::Live); });
+    mFeat->addSeparator();
+    mFeat->addAction(tr("&Live view"), this, [this] { camera()->showPage(CameraWindow::Live); });
+    mFeat->addAction(tr("&Recordings on camera (play, download)"), this, [this] { camera()->showPage(CameraWindow::Files); });
+    mFeat->addAction(tr("Camera &settings"), this, [this] { camera()->showPage(CameraWindow::Settings); });
+    mFeat->addAction(tr("Camera &info"), this, [this] { camera()->showPage(CameraWindow::Device); });
+    mFeat->addSeparator();
+    mFeat->addAction(tr("Start / stop &recording"), this, [this] { camera()->toggleRecording(); });
+    mFeat->addAction(tr("Take &photo"), this, [this] { camera()->takePhoto(); });
+    mFeat->addAction(tr("Set camera &clock to this computer"), this, [this] { camera()->syncClock(); });
+    mFeat->addSeparator();
+    mFeat->addAction(tr("Change camera &Wi-Fi name and password…"), this, [this] { camera()->changeWifi(); });
+    mFeat->addAction(tr("Check for firmware &update…"), this, [this] { camera()->checkFirmware(); });
+    mFeat->addAction(tr("Install firmware from fi&le…"), this, [this] { camera()->installFirmwareFile(); });
+    mFeat->addSeparator();
+    mFeat->addAction(tr("&Format SD card…"), this, [this] { camera()->formatCard(); });
+    mFeat->addAction(tr("Factory &reset…"), this, [this] { camera()->factoryReset(); });
+
     auto *mHelp = menuBar()->addMenu(tr("&Help"));
     mHelp->addAction(tr("&Keyboard shortcuts"), QKeySequence::HelpContents, this, [this] {
         QMessageBox::information(this, tr("Keyboard shortcuts"), tr(
@@ -329,6 +352,12 @@ void MainWindow::buildUi() {
             "<tr><td><b>Ctrl + S</b></td><td>Save videos to folder</td></tr>"
             "<tr><td><b>Ctrl + E</b></td><td>Export route</td></tr>"
             "</table>"));
+    });
+    mHelp->addAction(tr("Help support your &camera…"), this, [] {
+        // other dashcams: we cannot test them, owners can tell us what works
+        QDesktopServices::openUrl(QUrl(QStringLiteral(
+            "https://github.com/JeyKul/dashgps/issues/new?title=Camera%20support%3A%20&body="
+            "**Camera brand and model:**%20%0A%0A**What works / what does not:**%20%0A")));
     });
     mHelp->addAction(tr("&About DashGPS"), this, [this] {
         QMessageBox::about(this, tr("About DashGPS"), tr(
@@ -398,6 +427,7 @@ void MainWindow::buildUi() {
     m_centerStack = new QStackedWidget;
     m_centerStack->addWidget(buildEmptyPage());
     m_centerStack->addWidget(m_videoArea);
+    m_centerStack->addWidget(buildPreparingPage());
 
     m_player = new QMediaPlayer(this);
     m_player->setVideoOutput(m_video);
@@ -519,7 +549,8 @@ QWidget *MainWindow::buildEmptyPage() {
     l->addWidget(title);
     l->addSpacing(8);
     auto *sub = new QLabel(tr("Put the dashcam's memory card into your computer, then open it here.\n"
-                              "You can also drag the card, a folder or video files into this window."));
+                              "You can also drag the card, a folder or video files into this window,\n"
+                              "or connect to the camera over Wi-Fi."));
     sub->setAlignment(Qt::AlignCenter);
     sub->setWordWrap(true);
     l->addWidget(sub);
@@ -534,13 +565,48 @@ QWidget *MainWindow::buildEmptyPage() {
     auto *btn2 = new QPushButton(tr("Open single files…"));
     btn2->setMinimumHeight(40);
     connect(btn2, &QPushButton::clicked, this, &MainWindow::openFilesDialog);
+    auto *btn3 = new QPushButton(tr("Connect to dashcam over Wi-Fi…"));
+    btn3->setMinimumHeight(40);
+    connect(btn3, &QPushButton::clicked, this, [this] { camera()->showPage(CameraWindow::Files); });
     auto *bl = new QVBoxLayout;
     bl->setAlignment(Qt::AlignHCenter);
     bl->addWidget(btn, 0, Qt::AlignHCenter);
     bl->addWidget(btn2, 0, Qt::AlignHCenter);
+    bl->addWidget(btn3, 0, Qt::AlignHCenter);
     l->addLayout(bl);
     l->addStretch(3);
     return w;
+}
+
+QWidget *MainWindow::buildPreparingPage() {
+    auto *w = new QWidget;
+    auto *l = new QVBoxLayout(w);
+    l->addStretch();
+    auto *title = new QLabel(tr("Please wait, preparing video and map…"));
+    title->setAlignment(Qt::AlignCenter);
+    QFont f = title->font();
+    f.setPointSizeF(f.pointSizeF() * 1.4);
+    f.setBold(true);
+    title->setFont(f);
+    l->addWidget(title);
+    m_prepDetail = new QLabel(tr("Copying the recording from the camera"));
+    m_prepDetail->setAlignment(Qt::AlignCenter);
+    l->addWidget(m_prepDetail);
+    m_prepBar = new QProgressBar;
+    m_prepBar->setRange(0, 1000);
+    m_prepBar->setTextVisible(false);
+    m_prepBar->setMaximumWidth(360);
+    l->addSpacing(8);
+    l->addWidget(m_prepBar, 0, Qt::AlignHCenter);
+    l->addStretch();
+    return w;
+}
+
+void MainWindow::showPreparing(int permille, const QString &detail) {
+    m_player->pause();
+    m_centerStack->setCurrentIndex(2);
+    m_prepBar->setValue(permille);
+    m_prepDetail->setText(tr("Copying the recording from the camera: %1").arg(detail));
 }
 
 QWidget *MainWindow::buildInfoPanel() {
@@ -732,6 +798,30 @@ void MainWindow::applyTextSize(int percent) {
 void MainWindow::applyMapTheme() {
     int mode = m_themeGroup->checkedAction() ? m_themeGroup->checkedAction()->data().toInt() : 0;
     m_map->setDark(mode == 2 || (mode == 0 && isDark()));
+    if (m_camera) m_camera->setMapDark(m_map->isDark());
+}
+
+CameraWindow *MainWindow::camera() {
+    if (!m_camera) {
+        m_camera = new CameraWindow(this);
+        m_camera->setMapDark(m_map->isDark());
+        connect(m_camera, &CameraWindow::openDownloaded, this, [this](const QStringList &files) {
+            openPaths(files);
+            raise();
+            activateWindow();
+        });
+        connect(m_camera, &CameraWindow::playRecordings, this, &MainWindow::openRecordings);
+        connect(m_camera, &CameraWindow::downloadStarted, this, [this] {
+            showPreparing(0, tr("starting…"));
+            raise();
+            activateWindow();
+        });
+        connect(m_camera, &CameraWindow::downloadProgress, this, &MainWindow::showPreparing);
+        connect(m_camera, &CameraWindow::downloadFailed, this, [this] {
+            m_centerStack->setCurrentIndex(m_clips.isEmpty() ? 0 : 1);
+        });
+    }
+    return m_camera;
 }
 
 void MainWindow::updateVolumeIcon() {
@@ -810,6 +900,26 @@ void MainWindow::openPaths(const QStringList &paths) {
                                  tr("There are no dashcam videos (MP4, MOV or TS) in what you opened."));
         return;
     }
+    showClips(buildClips(files), 0);
+}
+
+void MainWindow::openRecordings(const QList<CamRecording> &recs, int start) {
+    QList<Clip> clips;
+    for (const CamRecording &r : recs) {
+        Clip c;
+        c.front = r.front.toString();
+        c.rear = r.rear.isEmpty() ? QString() : r.rear.toString();
+        c.start = r.start;
+        c.title = c.start.isValid() ? QLocale().toString(c.start, QLocale::ShortFormat) : r.front.fileName();
+        c.remote = true;
+        clips.append(c);
+    }
+    showClips(clips, start);
+    raise();
+    activateWindow();
+}
+
+void MainWindow::showClips(const QList<Clip> &clips, int start) {
     m_player->stop();
     m_rearPlayer->stop();
     {
@@ -817,8 +927,10 @@ void MainWindow::openPaths(const QStringList &paths) {
         m_tracks.clear();
         ++m_parseGeneration;
     }
+    m_remotePending.clear();
     m_current = -1;
-    m_clips = buildClips(files);
+    m_clips = clips;
+    bool remote = !m_clips.isEmpty() && m_clips.first().remote;
 
     m_list->clear();
     QTreeWidgetItem *day = nullptr;
@@ -847,12 +959,59 @@ void MainWindow::openPaths(const QStringList &paths) {
     }
     m_centerStack->setCurrentIndex(1);
     m_transport->setEnabled(true);
-    m_actExport->setEnabled(true);
-    m_actSave->setEnabled(true);
+    // streamed clips: save with "Download" in the camera window instead
+    m_actExport->setEnabled(!remote);
+    m_actSave->setEnabled(!remote);
     statusBar()->showMessage(tr("%n clip(s) loaded", nullptr, m_clips.size()), 5000);
-    parseProgress(0, int(m_clips.size()));
-    startBackgroundParsing();
-    loadClip(0);
+    if (!remote) {
+        parseProgress(0, int(m_clips.size()));
+        startBackgroundParsing();
+    } else {
+        parseProgress(1, 1);
+    }
+    loadClip(qBound(0, start, int(m_clips.size()) - 1));
+}
+
+void MainWindow::requestRemoteTrack(int clip) {
+    if (clip < 0 || clip >= m_clips.size() || !m_clips[clip].remote || m_remotePending.contains(clip)) return;
+    {
+        QMutexLocker l(&m_trackLock);
+        if (m_tracks.contains(clip)) return;
+    }
+    if (!m_remotePool) {
+        m_remotePool = new QThreadPool(this);
+        m_remotePool->setMaxThreadCount(1);
+    }
+    m_remotePending.insert(clip);
+    int gen = m_parseGeneration;
+    QUrl url(m_clips[clip].front);
+    // the clip being watched goes first
+    int prio = clip == m_current ? 10 : 0;
+    m_remotePool->start([this, clip, gen, url] {
+        {
+            QMutexLocker l(&m_trackLock);
+            if (gen != m_parseGeneration) return;
+        }
+        // only the index and the GPS chunks are read (HTTP ranges), not the video
+        auto t = std::make_shared<const Track>(CamClient::fetchTrack(url));
+        QMetaObject::invokeMethod(this, [this, clip, gen, t] {
+            {
+                QMutexLocker l(&m_trackLock);
+                if (gen != m_parseGeneration) return;
+                m_tracks.insert(clip, t);
+            }
+            m_remotePending.remove(clip);
+            updateMapTracks();
+            if (clip == m_current) {
+                if (!m_actFollow->isChecked()) m_map->fitTracks();
+                else if (m_map->zoom() < 10) m_map->setZoom(16);
+                updateFromPosition(m_player->position());
+                if (!t->hasFix()) statusBar()->showMessage(t->format.empty() ? tr("This clip has no GPS data")
+                                                                             : tr("The camera had no GPS signal in this clip"));
+                else statusBar()->showMessage(tr("Clip %1 of %2  ·  streaming from the camera").arg(clip + 1).arg(m_clips.size()));
+            }
+        }, Qt::QueuedConnection);
+    }, prio);
 }
 
 void MainWindow::startBackgroundParsing() {
@@ -902,6 +1061,10 @@ std::shared_ptr<const Track> MainWindow::trackFor(int clip) {
         if (it != m_tracks.constEnd()) return *it;
     }
     if (clip < 0 || clip >= m_clips.size()) return nullptr;
+    if (m_clips[clip].remote) {
+        requestRemoteTrack(clip);
+        return nullptr;
+    }
     auto t = std::make_shared<const Track>(dashgps::parseFile(QFile::encodeName(m_clips[clip].front).toStdString()));
     QMutexLocker l(&m_trackLock);
     m_tracks.insert(clip, t);
@@ -924,8 +1087,10 @@ void MainWindow::loadClip(int index, qint64 startMs) {
             }
     }
 
-    m_player->setSource(QUrl::fromLocalFile(c.front));
-    m_rearPlayer->setSource(c.rear.isEmpty() ? QUrl() : QUrl::fromLocalFile(c.rear));
+    auto src = [&c](const QString &f) { return f.isEmpty() ? QUrl() : c.remote ? QUrl(f) : QUrl::fromLocalFile(f); };
+    m_player->setSource(src(c.front));
+    m_rearPlayer->setSource(src(c.rear));
+    m_centerStack->setCurrentIndex(1);
     m_player->setPlaybackRate(m_rate);
     m_rearPlayer->setPlaybackRate(m_rate);
     updateViewMode();
@@ -933,9 +1098,14 @@ void MainWindow::loadClip(int index, qint64 startMs) {
     if (wasPlaying) m_player->play();
     else m_player->pause();  // shows the first frame
 
-    auto t = trackFor(index);
     QString name = QFileInfo(c.front).fileName();
-    if (!t || t->format.empty()) statusBar()->showMessage(tr("%1: this clip has no GPS data").arg(name));
+    if (c.remote) {
+        requestRemoteTrack(index);
+        requestRemoteTrack(index + 1);  // ready when this one ends
+        statusBar()->showMessage(tr("Clip %1 of %2  ·  streaming from the camera  ·  the route loads in a moment")
+                                     .arg(index + 1).arg(m_clips.size()));
+    } else if (auto t = trackFor(index); !t || t->format.empty())
+        statusBar()->showMessage(tr("%1: this clip has no GPS data").arg(name));
     else if (!t->hasFix()) statusBar()->showMessage(tr("%1: the camera had no GPS signal yet").arg(name));
     else statusBar()->showMessage(tr("Clip %1 of %2  ·  %3").arg(index + 1).arg(m_clips.size()).arg(name));
     setWindowTitle(QStringLiteral("DashGPS – %1").arg(c.title));
